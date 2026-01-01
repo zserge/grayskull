@@ -68,22 +68,48 @@ static inline int gs_valid(struct gs_image img) { return img.data && img.w > 0 &
 #ifdef GS_NO_STDLIB  // no asserts, no memory allocation, no file I/O
 #define gs_assert(cond)
 static inline float gs_atan2(float y, float x) {
-  if (x == 0.0f) { return (y > 0.0f ? 1.570796f : (y < 0.0f ? -1.570796f : 0.0f)); }
-  float r, angle, abs_y = (y >= 0.0f ? y : -y);
-  if (x >= 0.0f)
-    r = (x - abs_y) / (x + abs_y), angle = 0.785398f - 0.785398f * r;
-  else
-    r = (x + abs_y) / (abs_y - x), angle = 3.0f * 0.785398f - 0.785398f * r;
-  return (y < 0.0f ? -angle : angle);
+  union { float f; uint32_t i; } ux = {x}, uy = {y};
+  uint32_t sign_x = ux.i & 0x80000000;
+  uint32_t sign_y = uy.i & 0x80000000;
+  ux.i &= 0x7FFFFFFF;
+  uy.i &= 0x7FFFFFFF;
+
+  float ax = ux.f;
+  float ay = uy.f;
+  float a = (ax > ay) ? ay : ax;
+  float b = (ax > ay) ? ax : ay;
+
+  if (b == 0.0f) return 0.0f;
+  float r = a / b;
+  float r2 = r * r;
+
+  // Minimax Polynomial
+  float angle =((-0.0464964749f * r2 + 0.15931422f) * r2 - 0.327622764f) * r2 * r + r;
+  if (ay > ax) angle = 1.570796327f - angle;
+  if (x < 0.0f) angle = 3.141592654f - angle;
+
+  union { float f; uint32_t i; } ures = {angle};
+  ures.i = (ures.i & 0x7FFFFFFF) | sign_y;
+
+  return ures.f;
 }
 
 static inline float gs_sin(float x) {
-  while (x > 3.141592f) x -= 6.283185f;
-  while (x < -3.141592f) x += 6.283185f;
+  // Constant time range-reduction
+  float k = (float)((int)(x * 0.159154943f + (x >= 0 ? 0.5f : -0.5f)));
+  x -= k * 6.283185307179586f;
+
   int sign = 1;
-  if (x < 0) x = -x, sign = -1;
-  if (x > 1.570796f) x = 3.141592f - x;
-  float x2 = x * x, res = x * (1.0f - x2 * (0.16666667f - 0.0083333310f * x2));
+  if (x < 0.0f) x = -x, sign = -1;
+  if (x > 1.5707963267948966f) x = 3.141592653589793f - x;
+
+  // Minimax-style polynomial 
+  float x2 = x * x;
+  float res =
+      x * (1.0f -
+           x2 * (0.1666666716f -
+                 x2 * (0.0083333477f - x2 * 0.0001984090f)));
+
   return sign * res;
 }
 #else
